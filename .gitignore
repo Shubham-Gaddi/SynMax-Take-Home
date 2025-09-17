@@ -4,6 +4,8 @@ settings.json
 settings.json.backup
 *.log
 *.csv
-data_storage/*
+# Ignore large dataset files but keep the data_storage folder for generated artifacts
+data_storage/pipeline_data.parquet
+data_storage/*.parquet
 *__pycache__/
 chromedriver/*
