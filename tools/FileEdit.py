@@ -31,7 +31,7 @@ def normalize_path(file_path: str) -> str:
 
 @tool
 def collect_data(
-    data_path: Annotated[str, "Path to the data file (CSV or Parquet)"] = "./data.csv",
+    data_path: Annotated[str, "Path to the data file (CSV or Parquet)"] = "D:/Workspaces/pipeline_data.parquet",
     nrows: Annotated[int | None, "Number of rows to read"] = None,
     usecols: Annotated[list[str] | None, "List of column names to read"] = None,
     skiprows: Annotated[int | None, "Number of rows to skip at the beginning"] = None,
@@ -82,12 +82,16 @@ def collect_data(
             
             for encoding in encodings:
                 try:
+                    read_csv_kwargs = {
+                        "encoding": encoding,
+                        "nrows": nrows,
+                        "usecols": usecols
+                    }
+                    if skiprows is not None:
+                        read_csv_kwargs["skiprows"] = skiprows
                     data = pd.read_csv(
                         data_path,
-                        encoding=encoding,
-                        nrows=nrows,
-                        usecols=usecols,
-                        skiprows=skiprows,
+                        **read_csv_kwargs
                     )
                     logger.info(f"Successfully read CSV file with encoding: {encoding}")
                     return data

@@ -87,15 +87,12 @@ def create_agent(
         ("system", system_prompt),
         MessagesPlaceholder(variable_name="messages"),
         ("ai", "user_query: {user_query}"),
-        ("ai", "query_analysis: {query_analysis}"),
-        ("ai", "process: {process}"),
-        ("ai", "process_decision: {process_decision}"),
-        ("ai", "visualization_state: {visualization_state}"),
+        ("ai", "process_stage: {process_stage}"),
         ("ai", "searcher_state: {searcher_state}"),
         ("ai", "code_state: {code_state}"),
+        ("ai", "visualization_state: {visualization_state}"),
         ("ai", "report_section: {report_section}"),
-        ("ai", "quality_review: {quality_review}"),
-        ("ai", "needs_revision: {needs_revision}"),
+        ("ai", "sender: {sender}"),
         MessagesPlaceholder(variable_name="agent_scratchpad"),
     ])
 
@@ -166,15 +163,15 @@ def create_supervisor(llm: ChatOpenAI, system_prompt: str, members: list[str]) -
 from core.state import NoteState
 from langchain.output_parsers import PydanticOutputParser
 
-def create_note_agent(
+def create_clustering_agent(
     llm: ChatOpenAI,
     tools: list,
     system_prompt: str,
 ) -> AgentExecutor:
     """
-    Create a Note Agent that updates the entire state.
+    Create a Clustering Agent that updates the entire state.
     """
-    logger.info("Creating note agent")
+    logger.info("Creating clustering agent")
     parser = PydanticOutputParser(pydantic_object=NoteState)
     output_format = parser.get_format_instructions()
     escaped_output_format = output_format.replace("{", "{{").replace("}", "}}")
@@ -183,9 +180,9 @@ def create_note_agent(
         MessagesPlaceholder(variable_name="messages"),
         MessagesPlaceholder(variable_name="agent_scratchpad"),
     ])
-    logger.debug(f"Note agent prompt: {prompt}")
+    logger.debug(f"Clustering agent prompt: {prompt}")
     agent = create_openai_functions_agent(llm=llm, tools=tools, prompt=prompt)
-    logger.info("Note agent created successfully")
+    logger.info("Clustering agent created successfully")
     return AgentExecutor.from_agent_and_tools(
         agent=agent, 
         tools=tools, 

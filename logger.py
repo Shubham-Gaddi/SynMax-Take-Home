@@ -2,7 +2,7 @@ import logging
 # Configure logging
 def setup_logger(log_file:str='agent.log'):
     logger = logging.getLogger(__name__)
-    logger.setLevel(logging.DEBUG)
+    logger.setLevel(logging.INFO)
     
     # Remove any existing handlers to prevent duplicates
     if logger.hasHandlers():

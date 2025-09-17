@@ -2,17 +2,18 @@ from typing import Dict, Any
 from langgraph.graph import StateGraph, END, START
 from langgraph.checkpoint.memory import MemorySaver
 from core.state import State
-from core.node import agent_node, query_processing_node, note_agent_node, human_review_node, refiner_node
-from core.router import QualityReview_router, query_analysis_router, process_router
-from agent.query_analysis_agent import create_query_analysis_agent
+from core.node import agent_node, statistical_node
+from core.router import process_router
 from agent.process_agent import create_process_agent
-from agent.visualization_agent import create_visualization_agent
+import os
+from agent.misc_agent import create_visualization_agent, run_visualization_task
 from agent.code_agent import create_code_agent
-from agent.search_agent import create_search_agent
+from agent.op_framing_agent import op_framing
 from agent.report_agent import create_report_agent
-from agent.quality_review_agent import create_quality_review_agent
-from agent.note_agent import create_note_agent
-from agent.refiner_agent import create_refiner_agent
+from agent.classification_agent import classify_question
+from agent.anomaly_agent import anomaly_detect
+from agent.statistical_agent import statistical_analysis
+from tools.FileEdit import read_document
 
 class WorkflowManager:
     def __init__(self, language_models, working_directory):
@@ -28,11 +29,11 @@ class WorkflowManager:
         self.workflow = None
         self.memory = None
         self.graph = None
-        self.members = ["QueryAnalysis", "Process", "Visualization", "Search", "Coder", "Report", "QualityReview", "Refiner"]
-        self.agents = self.create_agents()
+        self.members = ["Classification", "Clustering", "Anomaly", "Statistical", "Miscellaneous", "OpFraming"]
+        self.agents = self.create_agents(self.members)
         self.setup_workflow()
 
-    def create_agents(self):
+    def create_agents(self, members):
         """Create all system agents"""
         # Get language models
         llm = self.language_models["llm"]
@@ -42,116 +43,113 @@ class WorkflowManager:
         # Create agents dictionary
         agents = {}
 
-        # Create each agent using their respective creation functions
-        agents["query_analysis_agent"] = create_query_analysis_agent(
-            llm, 
-            self.members,
-            self.working_directory
-        )
+        # Create agents in the order of our workflow
+        from agent.classification_agent import classify_question
+        agents["classification_agent"] = classify_question
 
-        agents["process_agent"] = create_process_agent(power_llm)
+        from agent.clustering_agent import cluster_data
+        agents["clustering_agent"] = cluster_data
 
-        agents["visualization_agent"] = create_visualization_agent(
-            llm,
-            self.members,
-            self.working_directory
-        )
+        agents["anomaly_agent"] = anomaly_detect
 
-        agents["code_agent"] = create_code_agent(
-            power_llm,
-            self.members,
-            self.working_directory
-        )
+        agents["statistical_agent"] = statistical_analysis
 
-        agents["searcher_agent"] = create_search_agent(
-            llm,
-            self.members,
-            self.working_directory
-        )
+        # Create miscellaneous/visualization agent (AgentExecutor)
+        try:
+            agents["misc_agent"] = create_visualization_agent(llm, members, self.working_directory)
+        except Exception:
+            # If misc agent creation fails, leave a placeholder and let runtime handle errors
+            agents["misc_agent"] = None
 
-        agents["report_agent"] = create_report_agent(
-            power_llm,
-            self.members,
-            self.working_directory
-        )
-
-        agents["quality_review_agent"] = create_quality_review_agent(
-            llm,
-            self.members,
-            self.working_directory
-        )
-
-        agents["note_agent"] = create_note_agent(json_llm)
-
-        agents["refiner_agent"] = create_refiner_agent(
-            power_llm,
-            self.members,
-            self.working_directory
-        )
+        agents["op_framing_agent"] = op_framing
 
         return agents
 
     def setup_workflow(self):
         """Set up the workflow graph"""
         self.workflow = StateGraph(State)
-        
-        # Add nodes
-        self.workflow.add_node("QueryAnalysis", lambda state: agent_node(state, self.agents["query_analysis_agent"], "query_analysis_agent"))
-        self.workflow.add_node("QueryProcessor", query_processing_node)
-        self.workflow.add_node("Process", lambda state: agent_node(state, self.agents["process_agent"], "process_agent"))
-        self.workflow.add_node("Visualization", lambda state: agent_node(state, self.agents["visualization_agent"], "visualization_agent"))
-        self.workflow.add_node("Search", lambda state: agent_node(state, self.agents["searcher_agent"], "searcher_agent"))
-        self.workflow.add_node("Coder", lambda state: agent_node(state, self.agents["code_agent"], "code_agent"))
-        self.workflow.add_node("Report", lambda state: agent_node(state, self.agents["report_agent"], "report_agent"))
-        self.workflow.add_node("QualityReview", lambda state: agent_node(state, self.agents["quality_review_agent"], "quality_review_agent"))
-        self.workflow.add_node("NoteTaker", lambda state: note_agent_node(state, self.agents["note_agent"], "note_agent"))
-        self.workflow.add_node("HumanReview", human_review_node)
-        self.workflow.add_node("Refiner", lambda state: refiner_node(state, self.agents["refiner_agent"], "refiner_agent"))
 
-        # Add edges
-        self.workflow.add_edge(START, "QueryProcessor")
-        self.workflow.add_edge("QueryProcessor", "QueryAnalysis")
-        self.workflow.add_edge("QueryAnalysis", "Process")
+        self.workflow.add_node("Classification", lambda state: agent_node(state, lambda s: self.agents["classification_agent"](self.language_models["llm"], s["user_query"]), "classification_agent"))
+        self.workflow.add_node("Clustering", lambda state: agent_node(state, lambda s: self.agents["clustering_agent"](self.language_models["llm"], s.get("classification_output"), s.get("dataframe")), "clustering_agent"))
+        self.workflow.add_node("Anomaly", lambda state: agent_node(state, lambda s: self.agents["anomaly_agent"](self.language_models["llm"], s.get("classification_output"), s.get("dataframe")), "anomaly_agent"))
+        self.workflow.add_node("Statistical", lambda state: agent_node(state, lambda s: self.agents["statistical_agent"](self.language_models["llm"], s.get("classification_output"), s.get("dataframe")), "statistical_agent"))
 
-        self.workflow.add_conditional_edges(
-            "Process",
-            process_router,
-            {
-                "Coder": "Coder",
-                "Search": "Search",
-                "Visualization": "Visualization",
-                "Report": "Report",
-                "Process": "Process",
-                "Refiner": "Refiner",
-            }
-        )
+        # Miscellaneous node: invoke the misc AgentExecutor once and surface its output
+        def _misc_wrapper(state_dict):
+            # Prefer the direct visualization helper when available
+            try:
+                llm = self.language_models.get("llm")
+                user_q = state_dict.get("user_query") if isinstance(state_dict, dict) else None
+                df = state_dict.get("dataframe") if isinstance(state_dict, dict) else None
+                res = run_visualization_task(llm, user_q, df, self.working_directory)
+                # If the helper returned a dict with visualizations, persist them into state
+                if isinstance(state_dict, dict):
+                    try:
+                        if isinstance(res, dict):
+                            state_dict["visualizations"] = res.get("visualizations", [])
+                            state_dict["visualization_dir"] = res.get("visualization_dir", self.working_directory)
+                    except Exception:
+                        pass
+                # Normalize result to a dict with 'output'
+                if isinstance(res, dict) and "output" in res:
+                    out_text = res["output"]
+                    viz_dir = res.get("visualization_dir") or self.working_directory
+                    viz_list = res.get("visualizations", [])
+                    # Append visualization directory and file list for easy discovery
+                    extra = f"\nVisualizations saved to: {viz_dir}"
+                    if viz_list:
+                        extra += ": " + ", ".join([os.path.basename(p) for p in viz_list])
+                    return {"output": out_text + extra, "visualizations": viz_list, "visualization_dir": viz_dir}
+                # If res is a string, return as-is
+                if isinstance(res, str):
+                    return {"output": res}
+                return {"output": str(res)}
+            except Exception as e:
+                # Fallback to AgentExecutor if direct function fails or is unavailable
+                agent_exec = self.agents.get("misc_agent")
+                if agent_exec is None:
+                    return {"output": f"Misc agent unavailable: {e}", "visualizations": [], "visualization_dir": self.working_directory}
+                try:
+                    result = agent_exec.invoke(dict(state_dict))
+                except Exception as e2:
+                    return {"output": f"Misc agent invocation failed: {e2}", "visualizations": [], "visualization_dir": self.working_directory}
+                try:
+                    if isinstance(result, dict) and "output" in result:
+                        return result
+                    return {"output": str(result)}
+                except Exception:
+                    return {"output": str(result)}
 
-        for member in ["Visualization", 'Search', 'Coder', 'Report']:
-            self.workflow.add_edge(member, "QualityReview")
+        self.workflow.add_node("Miscellaneous", lambda state: agent_node(state, _misc_wrapper, "misc_agent"))
+        self.workflow.add_node("OpFraming", lambda state: agent_node(state, lambda s: self.agents["op_framing_agent"](self.language_models["llm"], s["messages"][-1].content if s["messages"] else ""), "op_framing_agent"))
+        self.workflow.add_node("Report", lambda state: agent_node(state, lambda s: s["messages"][-1].content if s["messages"] else "", "report_agent"))
 
-        self.workflow.add_conditional_edges(
-            "QualityReview",
-            QualityReview_router,
-            {
-                'Visualization': "Visualization",
-                'Search': "Search",
-                'Coder': "Coder",
-                'Report': "Report",
-                'NoteTaker': "NoteTaker",
-            }
-        )
+        # Set up initial workflow sequence - starting from Classification since we get input from user
+        self.workflow.add_edge(START, "Classification")
 
-        self.workflow.add_edge("NoteTaker", "Process")
-        self.workflow.add_edge("Refiner", "HumanReview")
-        
-        self.workflow.add_conditional_edges(
-            "HumanReview",
-            lambda state: "Process" if state and state.get("needs_revision", False) else "END",
-            {
-                "Process": "Process",
-                "END": END
-            }
-        )
+        # Conditional edge: route to clustering or anomaly agent based on classification output
+        def classification_router(state):
+            output = state.get("messages", [])[-1].content if state.get("messages") else ""
+            output_lower = output.lower()
+            if "clustering requirement" in output_lower:
+                return "Clustering"
+            if "anomaly detection requirement" in output_lower or "anomaly requirement" in output_lower:
+                return "Anomaly"
+            if "miscellaneous" in output_lower or output_lower.strip() == "miscellaneous" or "misc" == output_lower.strip():
+                return "Miscellaneous"
+            if "statistical analysis requirement" in output_lower or "statistical requirement" in output_lower:
+                return "Statistical"
+            return "Statistical"  # Default to statistical if not matched
+
+        self.workflow.add_conditional_edges("Classification", classification_router, {"Clustering": "Clustering", "Anomaly": "Anomaly", "Statistical": "Statistical", "Miscellaneous": "Miscellaneous"})
+        self.workflow.add_edge("Clustering", "OpFraming")
+        self.workflow.add_edge("Anomaly", "OpFraming")
+        self.workflow.add_edge("Statistical", "OpFraming")
+        self.workflow.add_edge("Miscellaneous", "OpFraming")
+
+        # Only keep the required workflow sequence
+        self.workflow.add_edge("OpFraming", "Report")
+        self.workflow.add_edge("Report", END)
 
         # Compile workflow
         self.memory = MemorySaver()
